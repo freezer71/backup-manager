@@ -1,0 +1,88 @@
+name: CI
+
+# Actions épinglées par empreinte de commit (Dependabot propose les mises à jour).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifications:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm test
+
+  # Construit l'app et le runner comme Dokploy : vérifie aussi l'image Node et les paquets apt.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --target app .
+      - run: docker build --target runner .
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium-headless-shell
+      - run: npm run test:e2e
+
+  # Fusionne seul les petits correctifs de sécurité de Dependabot (groupe « securite », empreintes de Node),
+  # seulement si tout ce qui précède a réussi. Versions majeures et mises à jour ordinaires : à la main.
+  fusion-securite:
+    needs: [verifications, image, e2e]
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      - name: Fusionner si c'est un petit correctif de sécurité
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          GROUPE: ${{ steps.meta.outputs.dependency-group }}
+          TYPE: ${{ steps.meta.outputs.update-type }}
+          SOURCE: ${{ steps.meta.outputs.package-ecosystem }}
+          NOMS: ${{ steps.meta.outputs.dependency-names }}
+        run: |
+          echo "groupe=$GROUPE type=$TYPE source=$SOURCE noms=$NOMS"
+          if [ "$TYPE" = "version-update:semver-major" ]; then echo "Version majeure : à la main."; exit 0; fi
+          if [ "$GROUPE" = "securite" ] || { [ "$SOURCE" = "docker" ] && [ "$NOMS" = "node" ]; }; then
+            gh pr merge "$PR" --squash --match-head-commit "$SHA"
+          else
+            echo "Mise à jour ordinaire : à la main."
+          fi

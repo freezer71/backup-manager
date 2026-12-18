@@ -5,7 +5,14 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    # Une version publiée depuis moins de 7 jours attend (paquet piégé) ; les correctifs de sécurité n'attendent pas.
+    cooldown:
+      default-days: 7
     groups:
+      # Petits correctifs de sécurité : fusionnés seuls par la CI (job fusion-securite).
+      securite:
+        applies-to: security-updates
+        update-types: [minor, patch]
       dev:
         dependency-type: development
   - package-ecosystem: docker
