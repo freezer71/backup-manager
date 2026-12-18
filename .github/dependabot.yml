@@ -11,7 +11,12 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule:
-      interval: weekly
+      interval: daily
+    # Rester sur Node 24 (LTS) : sans cette règle, Dependabot proposait Node 25 à la place des nouvelles
+    # empreintes de Node 24, et les correctifs de sécurité n'arrivaient jamais.
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
